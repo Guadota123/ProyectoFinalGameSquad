@@ -247,7 +247,7 @@ function RegisterScreen({ nav }: { nav: (s: Screen) => void }) {
 
   const handleRegister = async () => {
     try {
-      const respuesta = await fetch("http://192.168.1.117:3000/api/usuarios/registro", {
+      const respuesta = await fetch("http://localhost:3000/api/usuarios/registro", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -351,7 +351,7 @@ function LoginScreen({ nav }: { nav: (s: Screen) => void }) {
     }
 
     try {
-      const respuesta = await fetch("http://192.168.1.117:3000/api/usuarios/login", {
+      const respuesta = await fetch("http://localhost:3000/api/usuarios/login", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
