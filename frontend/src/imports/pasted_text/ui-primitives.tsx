@@ -246,18 +246,34 @@ function RegisterScreen({ nav }: { nav: (s: Screen) => void }) {
   };
 
   const handleRegister = async () => {
+    const cleanTag = form.gamertag.trim();
+    const cleanEmail = form.email.toLowerCase().trim();
+
     try {
       const respuesta = await fetch("http://localhost:3000/api/usuarios/registro", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          nombre: form.gamertag.trim(), 
-          email: form.email.toLowerCase().trim(),
+          nombre: cleanTag,
+          gamertag: cleanTag,
+          email: cleanEmail,
           password: form.password,
+          platform: form.platform,
         }),
       });
 
       if (respuesta.ok) {
+        const datosOk = await respuesta.json().catch(() => ({}));
+        const createdUser = datosOk.usuario || datosOk;
+        localStorage.setItem(
+          "gs_pending_profile",
+          JSON.stringify({
+            nombre: createdUser?.nombre || createdUser?.gamertag || cleanTag,
+            gamertag: createdUser?.gamertag || createdUser?.nombre || cleanTag,
+            email: createdUser?.email || cleanEmail,
+            platform: createdUser?.platform || form.platform,
+          })
+        );
         alert("¡Cuenta creada con éxito! Ya podés iniciar sesión.");
         nav("login");
       } else {
@@ -448,7 +464,7 @@ function ResetScreen({ nav }: { nav: (s: Screen) => void }) {
     }
 
     try {
-      const respuesta = await fetch("http://192.168.1.117:3000/api/usuarios/verificar-email", {
+      const respuesta = await fetch("http://localhost:3000/api/usuarios/verificar-email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: emailLimpio }),
@@ -521,7 +537,7 @@ function NewPassScreen({ nav }: { nav: (s: Screen) => void }) {
     }
 
     try {
-      const respuesta = await fetch("http://192.168.1.117:3000/api/usuarios/actualizar-password", {
+      const respuesta = await fetch("http://localhost:3000/api/usuarios/actualizar-password", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -790,12 +806,69 @@ function SquadCard({ squad, onJoin }: { squad: Squad; onJoin: (squad: Squad) => 
   );
 }
 // ─── Tab: Inicio (Squad Search) ───────────────────────────────────────────────
-function InicioTab({ nav, setSelectedSquad }: { nav: (s: Screen) => void; setSelectedSquad?: any }) {
+function InicioTab({
+  nav,
+  setSelectedSquad,
+  currentUser,
+}: {
+  nav: (s: Screen) => void;
+  setSelectedSquad?: any;
+  currentUser?: any;
+}) {
   const [search, setSearch] = useState("");
   const [rank, setRank] = useState("Todos");
   const [platform, setPlatform] = useState("Todos");
   const [micOnly, setMicOnly] = useState(false);
   const [modal, setModal] = useState(false);
+
+  const getSavedProfile = () => {
+    try {
+      const rawUser = localStorage.getItem("gs_user");
+      const rawPending = localStorage.getItem("gs_pending_profile");
+      const userObj = rawUser ? JSON.parse(rawUser) : null;
+      const pendingObj = rawPending ? JSON.parse(rawPending) : null;
+      const propObj =
+        currentUser && typeof currentUser === "object"
+          ? currentUser
+          : typeof currentUser === "string" && currentUser.trim()
+          ? { name: currentUser.trim() }
+          : null;
+      return { ...(pendingObj || {}), ...(userObj || {}), ...(propObj || {}) };
+    } catch {
+      return currentUser && typeof currentUser === "object" ? currentUser : {};
+    }
+  };
+
+  const savedProfile = getSavedProfile();
+  const emailPrefix =
+    typeof savedProfile?.email === "string" && savedProfile.email.includes("@")
+      ? savedProfile.email.split("@")[0]
+      : "";
+
+  const playerName =
+    savedProfile?.gamertag ||
+    savedProfile?.nombre ||
+    savedProfile?.name ||
+    savedProfile?.username ||
+    savedProfile?.userName ||
+    emailPrefix ||
+    "Jugador";
+
+  const playerAvatar =
+    savedProfile?.avatar ||
+    savedProfile?.foto ||
+    savedProfile?.photo ||
+    "https://i.pravatar.cc/100?img=33";
+
+  const playerRank =
+    savedProfile?.rank ||
+    savedProfile?.rango ||
+    "Diamante II";
+
+  const playerPlatform =
+    savedProfile?.platform ||
+    savedProfile?.plataforma ||
+    "PC";
 
   const filtered = SQUADS.filter((s) => {
     const q = search.toLowerCase();
@@ -886,13 +959,32 @@ function InicioTab({ nav, setSelectedSquad }: { nav: (s: Screen) => void; setSel
       ) : (
         <div className="grid gap-5" style={{ gridTemplateColumns: "repeat(3,1fr)" }}>
           {filtered.map((s) => (
-            <SquadCard 
-              key={s.id} 
-              squad={s} 
+            <SquadCard
+              key={s.id}
+              squad={s}
               onJoin={(squadSeleccionada) => {
-                if (setSelectedSquad) setSelectedSquad(squadSeleccionada);
+                const alreadyJoined = squadSeleccionada.members.some((m: any) => m.isCurrentUser);
+                const hasSlot = squadSeleccionada.members.length < squadSeleccionada.total;
+                const updatedSquad = alreadyJoined || !hasSlot
+                  ? squadSeleccionada
+                  : {
+                      ...squadSeleccionada,
+                      filled: Math.min(squadSeleccionada.total, squadSeleccionada.filled + 1),
+                      members: [
+                        ...squadSeleccionada.members,
+                        {
+                          name: playerName,
+                          avatar: playerAvatar,
+                          rank: playerRank,
+                          platform: playerPlatform,
+                          mic: true,
+                          isCurrentUser: true,
+                        },
+                      ],
+                    };
+                if (setSelectedSquad) setSelectedSquad(updatedSquad);
                 nav("lobby");
-              }} 
+              }}
             />
           ))}
         </div>
@@ -916,16 +1008,169 @@ const DESAFIOS = [
   { id: 4, creador: "DriftKing", avatar: "https://i.pravatar.cc/100?img=8", plataforma: "PS4" as "PC"|"PS4", modo: "2v2", rango: "Platino", mic: false, descripcion: "Partida de exhibición casual, horario flexible esta noche.", hace: "41 min" },
 ];
 
-function PartidasTab() {
+function PartidasTab({
+  nav,
+  setSelectedSquad,
+  currentUser,
+}: {
+  nav?: (s: Screen) => void;
+  setSelectedSquad?: any;
+  currentUser?: any;
+}) {
+  const [torneos, setTorneos] = useState(TORNEOS);
   const [inscripto, setInscripto] = useState<number[]>([]);
   const [unido, setUnido] = useState<number[]>([]);
+  const [filtroPlataforma, setFiltroPlataforma] = useState<"Todas" | "PC" | "PS4">("Todas");
+  const [filtroRango, setFiltroRango] = useState<string>("Todos");
+  const [avisoDesafio, setAvisoDesafio] = useState<string>("");
+
+  const getSavedProfile = () => {
+    try {
+      const rawUser = localStorage.getItem("gs_user");
+      const rawPending = localStorage.getItem("gs_pending_profile");
+      const userObj = rawUser ? JSON.parse(rawUser) : null;
+      const pendingObj = rawPending ? JSON.parse(rawPending) : null;
+      const propObj =
+        currentUser && typeof currentUser === "object"
+          ? currentUser
+          : typeof currentUser === "string" && currentUser.trim()
+          ? { name: currentUser.trim() }
+          : null;
+      return { ...(pendingObj || {}), ...(userObj || {}), ...(propObj || {}) };
+    } catch {
+      return currentUser && typeof currentUser === "object" ? currentUser : {};
+    }
+  };
+
+  const savedProfile = getSavedProfile();
+  const emailPrefix =
+    typeof savedProfile?.email === "string" && savedProfile.email.includes("@")
+      ? savedProfile.email.split("@")[0]
+      : "";
+
+  const myName =
+    savedProfile?.gamertag ||
+    savedProfile?.nombre ||
+    savedProfile?.name ||
+    savedProfile?.username ||
+    savedProfile?.userName ||
+    emailPrefix ||
+    "Jugador";
+
+  const myAvatar =
+    savedProfile?.avatar ||
+    savedProfile?.foto ||
+    savedProfile?.photo ||
+    "https://i.pravatar.cc/100?img=33";
+
+  const myRank: string =
+    savedProfile?.rank ||
+    savedProfile?.rango ||
+    "Diamante II";
+
+  const myPlatform: "PC" | "PS4" =
+    savedProfile?.platform === "PS4" || savedProfile?.plataforma === "PS4"
+      ? "PS4"
+      : "PC";
+
+  const esRangoCompatible = (rangoDesafio: string, rangoUsuario: string) => {
+    const req = rangoDesafio.trim().toLowerCase();
+    const mine = rangoUsuario.trim().toLowerCase();
+    if (!req || req === "todos" || req === "cualquier nivel") return true;
+    if (req.endsWith("+")) {
+      const base = req.replace("+", "").trim();
+      return mine.includes(base);
+    }
+    return mine === req || mine.startsWith(`${req} `);
+  };
+
+  const toggleInscripcion = (torneoId: number) => {
+    const yaEsta = inscripto.includes(torneoId);
+    setTorneos((prev) =>
+      prev.map((t) => {
+        if (t.id !== torneoId) return t;
+        if (yaEsta) return { ...t, cupos: Math.max(0, t.cupos - 1) };
+        if (t.cupos >= t.maxCupos) return t;
+        return { ...t, cupos: t.cupos + 1 };
+      })
+    );
+    setInscripto((prev) => {
+      if (yaEsta) return prev.filter((x) => x !== torneoId);
+      const t = torneos.find((item) => item.id === torneoId);
+      if (t && t.cupos >= t.maxCupos) return prev;
+      return [...prev, torneoId];
+    });
+  };
+
+  const handleJoinDesafio = (d: (typeof DESAFIOS)[number]) => {
+    const plataformaOk = d.plataforma === myPlatform;
+    const rangoOk = esRangoCompatible(d.rango, myRank);
+
+    if (!plataformaOk || !rangoOk) {
+      const motivos: string[] = [];
+      if (!plataformaOk) motivos.push(`requiere ${d.plataforma} (tenés ${myPlatform})`);
+      if (!rangoOk) motivos.push(`requiere rango ${d.rango} (sos ${myRank})`);
+      setAvisoDesafio(`No podés unirte al desafío de ${d.creador}: ${motivos.join(" y ")}.`);
+      return;
+    }
+
+    setAvisoDesafio("");
+    setUnido((v) => (v.includes(d.id) ? v : [...v, d.id]));
+
+    const teamSizeMatch = d.modo.match(/^(\d+)v(\d+)/);
+    const totalSlots = teamSizeMatch ? Number(teamSizeMatch[1]) : 2;
+
+    const lobbySquad = {
+      id: 300 + d.id,
+      title: `Desafío ${d.modo} · ${d.creador}`,
+      mode: d.modo,
+      total: totalSlots,
+      rank: d.rango,
+      platform: d.plataforma,
+      description: d.descripcion,
+      members: [
+        {
+          name: d.creador,
+          avatar: d.avatar,
+          rank: d.rango,
+          rango: d.rango,
+          platform: d.plataforma,
+          plataforma: d.plataforma,
+          mic: d.mic,
+          role: "Host",
+          isCurrentUser: false,
+        },
+        {
+          name: myName,
+          avatar: myAvatar,
+          rank: myRank,
+          rango: myRank,
+          platform: myPlatform,
+          plataforma: myPlatform,
+          mic: true,
+          role: "Jugador",
+          isCurrentUser: true,
+        },
+      ],
+    };
+
+    if (setSelectedSquad) setSelectedSquad(lobbySquad);
+    if (nav) nav("lobby");
+  };
+
+  const rangosDisponibles = ["Todos", ...Array.from(new Set(DESAFIOS.map((d) => d.rango)))];
+  const desafiosFiltrados = DESAFIOS.filter((d) => {
+    const matchPlat = filtroPlataforma === "Todas" || d.plataforma === filtroPlataforma;
+    const matchRank = filtroRango === "Todos" || d.rango.toLowerCase() === filtroRango.toLowerCase();
+    return matchPlat && matchRank;
+  });
 
   return (
     <div className="max-w-[1380px] mx-auto mt-8 px-6 pb-20">
       <PageTitle><i className="fa-solid fa-trophy mr-2" />PRÓXIMOS TORNEOS</PageTitle>
       <div className="grid gap-5 mb-12" style={{ gridTemplateColumns: "repeat(3,1fr)" }}>
-        {TORNEOS.map((t) => {
-          const pct = Math.round((t.cupos / t.maxCupos) * 100);
+        {torneos.map((t) => {
+          const pct = Math.min(100, Math.round((t.cupos / t.maxCupos) * 100));
           const isIn = inscripto.includes(t.id);
           return (
             <div key={t.id} className="rounded-2xl overflow-hidden flex flex-col transition-all duration-300"
@@ -961,7 +1206,7 @@ function PartidasTab() {
                   </div>
                 </div>
                 <button
-                  onClick={() => setInscripto((v) => isIn ? v.filter((x) => x !== t.id) : [...v, t.id])}
+                  onClick={() => toggleInscripcion(t.id)}
                   className="w-full mt-auto font-orbitron font-black text-xs rounded-xl py-3 cursor-pointer border-none transition-all"
                   style={{
                     background: isIn ? "rgba(0,255,102,0.1)" : `linear-gradient(135deg,${t.color}44,${t.color}88)`,
@@ -980,14 +1225,65 @@ function PartidasTab() {
       </div>
 
       <PageTitle><i className="fa-solid fa-swords mr-2" />DESAFÍOS ABIERTOS</PageTitle>
+
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-xs font-bold uppercase tracking-wider mr-1" style={{ color: C.muted }}>Plataforma:</span>
+          {(["Todas", "PC", "PS4"] as const).map((plat) => (
+            <button
+              key={plat}
+              type="button"
+              onClick={() => setFiltroPlataforma(plat)}
+              className="text-xs font-bold px-3 py-1.5 rounded-lg cursor-pointer transition-all"
+              style={{
+                background: filtroPlataforma === plat ? "rgba(176,38,255,0.18)" : "rgba(255,255,255,0.03)",
+                border: `1px solid ${filtroPlataforma === plat ? C.purple : "rgba(255,255,255,0.08)"}`,
+                color: filtroPlataforma === plat ? C.purple : C.muted,
+              }}
+            >
+              {plat}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-xs font-bold uppercase tracking-wider mr-1" style={{ color: C.muted }}>Rango:</span>
+          {rangosDisponibles.map((r) => (
+            <button
+              key={r}
+              type="button"
+              onClick={() => setFiltroRango(r)}
+              className="text-xs font-bold px-3 py-1.5 rounded-lg cursor-pointer transition-all"
+              style={{
+                background: filtroRango === r ? "rgba(0,240,255,0.14)" : "rgba(255,255,255,0.03)",
+                border: `1px solid ${filtroRango === r ? C.cyan : "rgba(255,255,255,0.08)"}`,
+                color: filtroRango === r ? C.cyan : C.muted,
+              }}
+            >
+              {r}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {avisoDesafio && (
+        <div className="mb-4 px-4 py-3 rounded-xl text-xs font-bold flex items-center justify-between"
+          style={{ background: "rgba(245,158,11,0.12)", border: "1px solid rgba(245,158,11,0.45)", color: "#fbbf24" }}
+        >
+          <span><i className="fa-solid fa-triangle-exclamation mr-2" />{avisoDesafio}</span>
+          <button onClick={() => setAvisoDesafio("")} className="bg-transparent border-none cursor-pointer text-xs font-bold" style={{ color: "#fbbf24" }}>Cerrar</button>
+        </div>
+      )}
+
       <div className="rounded-xl overflow-hidden" style={{ background: C.card, border: `1px solid ${C.border}`, backdropFilter: "blur(10px)" }}>
         <div className="grid text-xs font-bold uppercase tracking-widest px-6 py-3" style={{ gridTemplateColumns: "2fr 1fr 1fr 1fr 3fr auto", color: C.muted, borderBottom: "1px solid rgba(255,255,255,0.06)", background: "rgba(0,240,255,0.025)" }}>
           <span>Jugador</span><span>Plataforma</span><span>Modo</span><span>Rango</span><span>Descripción</span><span>Acción</span>
         </div>
-        {DESAFIOS.map((d, i) => {
+        {desafiosFiltrados.map((d, i) => {
           const joined = unido.includes(d.id);
+          const eligible = d.plataforma === myPlatform && esRangoCompatible(d.rango, myRank);
           return (
-            <div key={d.id} className="grid items-center px-6 py-4 transition-all" style={{ gridTemplateColumns: "2fr 1fr 1fr 1fr 3fr auto", borderBottom: i < DESAFIOS.length - 1 ? "1px solid rgba(255,255,255,0.04)" : "none" }}
+            <div key={d.id} className="grid items-center px-6 py-4 transition-all" style={{ gridTemplateColumns: "2fr 1fr 1fr 1fr 3fr auto", borderBottom: i < desafiosFiltrados.length - 1 ? "1px solid rgba(255,255,255,0.04)" : "none" }}
               onMouseEnter={(e) => { e.currentTarget.style.background = "rgba(0,240,255,0.025)"; }}
               onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
             >
@@ -1005,13 +1301,17 @@ function PartidasTab() {
               <span className="text-xs font-semibold" style={{ color: C.muted }}>{d.rango}</span>
               <span className="text-xs pr-4" style={{ color: C.muted }}>{d.descripcion}</span>
               <button
-                onClick={() => setUnido((v) => joined ? v.filter((x) => x !== d.id) : [...v, d.id])}
+                onClick={() => handleJoinDesafio(d)}
                 className="font-orbitron font-black text-xs px-4 py-2 rounded-lg cursor-pointer border-none transition-all whitespace-nowrap"
                 style={{
-                  background: joined ? "rgba(0,255,102,0.1)" : "linear-gradient(135deg,rgba(0,240,255,0.2),rgba(0,240,255,0.5))",
-                  border: `1.5px solid ${joined ? C.green : C.cyan}`,
-                  color: joined ? C.green : "#fff",
-                  boxShadow: joined ? "none" : "0 0 8px rgba(0,240,255,0.25)",
+                  background: joined
+                    ? "rgba(0,255,102,0.1)"
+                    : eligible
+                    ? "linear-gradient(135deg,rgba(0,240,255,0.2),rgba(0,240,255,0.5))"
+                    : "rgba(148,163,184,0.12)",
+                  border: `1.5px solid ${joined ? C.green : eligible ? C.cyan : "rgba(148,163,184,0.35)"}`,
+                  color: joined ? C.green : eligible ? "#fff" : C.muted,
+                  boxShadow: joined || !eligible ? "none" : "0 0 8px rgba(0,240,255,0.25)",
                 }}
               >
                 {joined ? <><i className="fa-solid fa-check mr-1.5" />UNIDO</> : <><i className="fa-solid fa-plus mr-1.5" />UNIRSE</>}
@@ -1038,6 +1338,67 @@ const ROL_COLOR: Record<string, string> = { "Capitán": C.purple, "Titular": C.c
 const ESTADO_COLOR: Record<string, string> = { "EN LÍNEA": C.green, "AUSENTE": "#f59e0b", "DESCONECTADO": "#475569" };
 
 function EquiposTab() {
+  const getSavedProfile = () => {
+    try {
+      const rawUser = localStorage.getItem("gs_user");
+      const rawPending = localStorage.getItem("gs_pending_profile");
+      const userObj = rawUser ? JSON.parse(rawUser) : null;
+      const pendingObj = rawPending ? JSON.parse(rawPending) : null;
+      return { ...(pendingObj || {}), ...(userObj || {}) };
+    } catch {
+      return {};
+    }
+  };
+
+  const savedProfile = getSavedProfile();
+  const emailPrefix =
+    typeof savedProfile?.email === "string" && savedProfile.email.includes("@")
+      ? savedProfile.email.split("@")[0]
+      : "";
+
+  const myName =
+    savedProfile?.gamertag ||
+    savedProfile?.nombre ||
+    savedProfile?.name ||
+    savedProfile?.username ||
+    savedProfile?.userName ||
+    emailPrefix ||
+    "Jugador";
+
+  const myAvatar =
+    savedProfile?.avatar ||
+    savedProfile?.foto ||
+    savedProfile?.photo ||
+    "https://i.pravatar.cc/100?img=33";
+
+  const myRank =
+    savedProfile?.rank ||
+    savedProfile?.rango ||
+    "Diamante II";
+
+  const myPlatform =
+    savedProfile?.platform ||
+    savedProfile?.plataforma ||
+    "PC";
+
+  const roster = CLAN_ROSTER.map((m: any, idx: number) => {
+    const isMe =
+      Boolean(m.isCurrentUser) ||
+      m.name?.toLowerCase() === "madenih19" ||
+      m.name?.toLowerCase() === myName.toLowerCase();
+
+    if (!isMe) return { ...m, _key: m.name || `member-${idx}` };
+
+    return {
+      ...m,
+      name: myName,
+      avatar: myAvatar,
+      rango: myRank,
+      plataforma: myPlatform,
+      _key: `me-${idx}`,
+    };
+  });
+
   return (
     <div className="max-w-[1380px] mx-auto mt-8 px-6 pb-20">
       <PageTitle><i className="fa-solid fa-shield-halved mr-2" />MI EQUIPO</PageTitle>
@@ -1052,7 +1413,7 @@ function EquiposTab() {
           <div className="flex-1">
             <div className="font-orbitron text-2xl font-black" style={{ color: C.main }}>NEON APEX CREW</div>
             <div className="text-sm mt-1 flex items-center gap-3" style={{ color: C.muted }}>
-              <span><i className="fa-solid fa-users mr-1.5" />{CLAN_ROSTER.length} integrantes</span>
+              <span><i className="fa-solid fa-users mr-1.5" />{roster.length} integrantes</span>
               <span style={{ color: "rgba(255,255,255,0.15)" }}>|</span>
               <span><i className="fa-solid fa-gamepad mr-1.5" />Rocket League</span>
               <span style={{ color: "rgba(255,255,255,0.15)" }}>|</span>
@@ -1073,8 +1434,8 @@ function EquiposTab() {
         <div className="p-6">
           <div className="text-xs font-bold uppercase tracking-widest mb-4" style={{ color: C.muted, letterSpacing: "0.1em" }}>ROSTER OFICIAL</div>
           <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(2,1fr)" }}>
-            {CLAN_ROSTER.map((m) => (
-              <div key={m.name} className="flex items-center gap-4 rounded-xl px-5 py-4 transition-all"
+            {roster.map((m: any) => (
+              <div key={m._key} className="flex items-center gap-4 rounded-xl px-5 py-4 transition-all"
                 style={{ background: C.input, border: `1px solid rgba(255,255,255,0.05)` }}
                 onMouseEnter={(e) => { e.currentTarget.style.borderColor = `${ROL_COLOR[m.rol]}44`; }}
                 onMouseLeave={(e) => { e.currentTarget.style.borderColor = "rgba(255,255,255,0.05)"; }}
@@ -1103,7 +1464,6 @@ function EquiposTab() {
     </div>
   );
 }
-
 // ─── Tab: Comunidad ───────────────────────────────────────────────────────────
 type PostCategory = "Todos" | "Búsqueda de equipo" | "Clips" | "General";
 
@@ -1129,12 +1489,61 @@ const ACTIVOS: { name: string; avatar: string; plataforma: "PC" | "PS4"; rango: 
   { name: "VelocityX", avatar: "https://i.pravatar.cc/100?img=15", plataforma: "PC", rango: "Champion" },
 ];
 
-function ComunidadTab() {
+function ComunidadTab({ currentUser }: { currentUser?: any }) {
   const [cat, setCat] = useState<PostCategory>("Todos");
   const [texto, setTexto] = useState("");
   const [postCat, setPostCat] = useState<PostCategory>("General");
   const [posts, setPosts] = useState(INITIAL_POSTS);
   const [liked, setLiked] = useState<number[]>([]);
+
+  const getSavedProfile = () => {
+    try {
+      const rawUser = localStorage.getItem("gs_user");
+      const rawPending = localStorage.getItem("gs_pending_profile");
+      const userObj = rawUser ? JSON.parse(rawUser) : null;
+      const pendingObj = rawPending ? JSON.parse(rawPending) : null;
+      const propObj =
+        currentUser && typeof currentUser === "object"
+          ? currentUser
+          : typeof currentUser === "string" && currentUser.trim()
+          ? { name: currentUser.trim() }
+          : null;
+      return { ...(pendingObj || {}), ...(userObj || {}), ...(propObj || {}) };
+    } catch {
+      return currentUser && typeof currentUser === "object" ? currentUser : {};
+    }
+  };
+
+  const savedProfile = getSavedProfile();
+  const emailPrefix =
+    typeof savedProfile?.email === "string" && savedProfile.email.includes("@")
+      ? savedProfile.email.split("@")[0]
+      : "";
+
+  const myUser =
+    savedProfile?.gamertag ||
+    savedProfile?.nombre ||
+    savedProfile?.name ||
+    savedProfile?.username ||
+    savedProfile?.userName ||
+    emailPrefix ||
+    "Jugador";
+
+  const myAvatar =
+    savedProfile?.avatar ||
+    savedProfile?.foto ||
+    savedProfile?.photo ||
+    "https://i.pravatar.cc/100?img=33";
+
+  const myPlatform: "PC" | "PS4" =
+    savedProfile?.platform === "PS4" || savedProfile?.plataforma === "PS4"
+      ? "PS4"
+      : "PC";
+
+  const myRank =
+    savedProfile?.rank ||
+    savedProfile?.rango ||
+    "Diamante II";
 
   const cats: PostCategory[] = ["Todos", "Búsqueda de equipo", "Clips", "General"];
   const filtered = cat === "Todos" ? posts : posts.filter((p) => p.categoria === cat);
@@ -1142,9 +1551,16 @@ function ComunidadTab() {
   const publish = () => {
     if (!texto.trim()) return;
     setPosts((prev) => [{
-      id: Date.now(), user: "madenih19", avatar: "https://i.pravatar.cc/100?img=33",
-      plataforma: "PC" as "PC"|"PS4", rango: "Diamante II", mic: true,
-      categoria: postCat, texto: texto.trim(), hace: "ahora", likes: 0,
+      id: Date.now(),
+      user: myUser,
+      avatar: myAvatar,
+      plataforma: myPlatform,
+      rango: myRank,
+      mic: true,
+      categoria: postCat,
+      texto: texto.trim(),
+      hace: "ahora",
+      likes: 0,
     }, ...prev]);
     setTexto("");
   };
@@ -1159,7 +1575,7 @@ function ComunidadTab() {
           {/* Composer */}
           <PanelBox>
             <div className="flex items-start gap-3 mb-4">
-              <img src="https://i.pravatar.cc/100?img=33" alt="yo" className="w-10 h-10 rounded-full shrink-0" style={{ border: `2px solid ${C.cyan}` }} />
+              <img src={myAvatar} alt={myUser} className="w-10 h-10 rounded-full shrink-0" style={{ border: `2px solid ${C.cyan}` }} />
               <textarea
                 value={texto} onChange={(e) => setTexto(e.target.value)}
                 placeholder="Escribí una publicación..."
@@ -1473,7 +1889,20 @@ function HomeScreen({ nav, setSelectedSquad }: { nav: (s: Screen) => void; setSe
   const [notifRead, setNotifRead] = useState(false);
   const [mailOpen, setMailOpen] = useState(false);
   const [activeChat, setActiveChat] = useState<typeof dmChats[0] | null>(null);
-  
+
+  const getSavedAvatar = () => {
+    try {
+      const rawUser = localStorage.getItem("gs_user");
+      const rawPending = localStorage.getItem("gs_pending_profile");
+      const userObj = rawUser ? JSON.parse(rawUser) : null;
+      const pendingObj = rawPending ? JSON.parse(rawPending) : null;
+      const merged = { ...(pendingObj || {}), ...(userObj || {}) };
+      return merged?.avatar || merged?.foto || merged?.photo || "https://i.pravatar.cc/100?img=33";
+    } catch {
+      return "https://i.pravatar.cc/100?img=33";
+    }
+  };
+
   useEffect(() => {
     const handleOpenChat = (e: any) => {
       setActiveChat(e.detail);
@@ -1562,13 +1991,13 @@ function HomeScreen({ nav, setSelectedSquad }: { nav: (s: Screen) => void; setSe
             style={{ border: `2px solid ${C.cyan}`, boxShadow: "0 0 8px rgba(0,240,255,0.35)" }}
             title="Ver perfil"
           >
-            <img src="https://i.pravatar.cc/100?img=33" alt="Perfil" className="w-9 h-9 rounded-full block" />
+            <img src={getSavedAvatar()} alt="Perfil" className="w-9 h-9 rounded-full block" />
           </button>
         </div>
       </header>
 
       {tab === "Inicio" && <InicioTab nav={nav} setSelectedSquad={setSelectedSquad} />}
-      {tab === "Partidas" && <PartidasTab />}
+      {tab === "Partidas" && <PartidasTab nav={nav} setSelectedSquad={setSelectedSquad} />}
       {tab === "Equipos" && <EquiposTab />}
       {tab === "Comunidad" && <ComunidadTab />}
 
@@ -1576,7 +2005,6 @@ function HomeScreen({ nav, setSelectedSquad }: { nav: (s: Screen) => void; setSe
     </>
   );
 }
-
 function NativeVoiceChannel({ squad }: { squad?: any }) {
   const [muted, setMuted] = useState(false);
   const [deafened, setDeafened] = useState(false);
@@ -1645,8 +2073,52 @@ function LobbyScreen({ nav, selectedSquad }: { nav: (s: Screen) => void; selecte
   const [copied, setCopied] = useState(false);
   const copy = () => { navigator.clipboard.writeText("#RL-8829-X").catch(() => {}); setCopied(true); setTimeout(() => setCopied(false), 2000); };
 
+  const getSavedProfile = () => {
+    try {
+      const rawUser = localStorage.getItem("gs_user");
+      const rawPending = localStorage.getItem("gs_pending_profile");
+      const userObj = rawUser ? JSON.parse(rawUser) : null;
+      const pendingObj = rawPending ? JSON.parse(rawPending) : null;
+      return { ...(pendingObj || {}), ...(userObj || {}) };
+    } catch {
+      return {};
+    }
+  };
+
+  const savedProfile = getSavedProfile();
+  const emailPrefix =
+    typeof savedProfile?.email === "string" && savedProfile.email.includes("@")
+      ? savedProfile.email.split("@")[0]
+      : "";
+
+  const myName =
+    savedProfile?.gamertag ||
+    savedProfile?.nombre ||
+    savedProfile?.name ||
+    savedProfile?.username ||
+    savedProfile?.userName ||
+    emailPrefix ||
+    "Jugador";
+
+  const myAvatar =
+    savedProfile?.avatar ||
+    savedProfile?.foto ||
+    savedProfile?.photo ||
+    "https://i.pravatar.cc/100?img=33";
+
+  const myRank =
+    savedProfile?.rank ||
+    savedProfile?.rango ||
+    "Diamante II";
+
+  const myPlatform =
+    savedProfile?.platform ||
+    savedProfile?.plataforma ||
+    "PC";
+
   const squadData = selectedSquad || {
     id: 104,
+    total: 4,
     rank: "Platino",
     members: [
       { name: "usaA983", avatar: "https://i.pravatar.cc/100?img=11", mic: true },
@@ -1655,17 +2127,24 @@ function LobbyScreen({ nav, selectedSquad }: { nav: (s: Screen) => void; selecte
     ]
   };
 
-  const lobbyPlayers = squadData.members.map((member: any, index: number) => ({
-    id: index + 1,
-    name: member.name,
-    avatar: member.avatar,
-    tag: index === 0 ? "Líder" : (index === 1 ? "Vos" : null),
-    tagColor: index === 0 ? C.purple : (index === 1 ? C.cyan : ""),
-    status: "LISTO",
-    rank: squadData.rank,
-    mic: member.mic,
-    rowClass: index === 0 ? "leader" : (index === 1 ? "user" : "")
-  }));
+  const totalSlots = squadData.total ?? squadData.members.length;
+
+  const lobbyPlayers = squadData.members.map((member: any, index: number) => {
+    const isLeader = index === 0;
+    const isMe = Boolean(member.isCurrentUser);
+    return {
+      id: index + 1,
+      name: isMe ? (member.name || myName) : member.name,
+      avatar: isMe ? (member.avatar || myAvatar) : member.avatar,
+      tag: isLeader ? "Líder" : (isMe ? "Vos" : null),
+      tagColor: isLeader ? C.purple : (isMe ? C.cyan : ""),
+      status: "LISTO",
+      rank: isMe ? (member.rank || myRank) : (member.rank || squadData.rank),
+      platform: isMe ? (member.platform || myPlatform) : (member.platform || squadData.platform || "PC"),
+      mic: member.mic,
+      rowClass: isLeader ? "leader" : (isMe ? "user" : "")
+    };
+  });
 
   return (
     <div style={{ minHeight: "100vh", background: C.bg }} className="flex flex-col">
@@ -1691,7 +2170,7 @@ function LobbyScreen({ nav, selectedSquad }: { nav: (s: Screen) => void; selecte
         <PageTitle>LOBBY INTERNO — SQUAD #{squadData.id}</PageTitle>
         <div className="grid gap-8" style={{ gridTemplateColumns: "2fr 1fr" }}>
           <PanelBox>
-            <PanelLabel>Integrantes del Squad ({squadData.members.length}/{squadData.members.length})</PanelLabel>
+            <PanelLabel>Integrantes del Squad ({squadData.members.length}/{totalSlots})</PanelLabel>
             <div className="flex flex-col gap-3">
               {lobbyPlayers.map((p: any) => {
                 const border = p.rowClass === "leader" ? C.purple : p.rowClass === "user" ? C.cyan : "transparent";
@@ -1699,7 +2178,7 @@ function LobbyScreen({ nav, selectedSquad }: { nav: (s: Screen) => void; selecte
                 return (
                   <div key={p.id} className="rounded-xl p-4 flex items-center justify-between" style={{ background: C.input, border: `1px solid ${border}`, boxShadow: shadow }}>
                     <div className="flex items-center gap-4">
-                      <PlayerChip name={p.name} avatar={p.avatar} rango={p.rank} plataforma="PC" mic={p.mic}>
+                      <PlayerChip name={p.name} avatar={p.avatar} rango={p.rank} plataforma={p.platform} mic={p.mic}>
                         <img src={p.avatar} alt={p.name} className="w-11 h-11 rounded-full" style={{ border: `2px solid ${border === "transparent" ? "#334155" : border}` }} />
                       </PlayerChip>
                       <div>
@@ -1753,6 +2232,49 @@ const STATS = [
 ];
 
 function ProfileScreen({ nav }: { nav: (s: Screen) => void }) {
+  const getSavedProfile = () => {
+    try {
+      const rawUser = localStorage.getItem("gs_user");
+      const rawPending = localStorage.getItem("gs_pending_profile");
+      const userObj = rawUser ? JSON.parse(rawUser) : null;
+      const pendingObj = rawPending ? JSON.parse(rawPending) : null;
+      return { ...(pendingObj || {}), ...(userObj || {}) };
+    } catch {
+      return {};
+    }
+  };
+
+  const profile = getSavedProfile();
+  const emailPrefix =
+    typeof profile?.email === "string" && profile.email.includes("@")
+      ? profile.email.split("@")[0]
+      : "";
+
+  const gamertag =
+    profile?.gamertag ||
+    profile?.nombre ||
+    profile?.name ||
+    profile?.username ||
+    profile?.userName ||
+    emailPrefix ||
+    "Jugador";
+
+  const platform =
+    profile?.platform ||
+    profile?.plataforma ||
+    "PC";
+
+  const avatar =
+    profile?.avatar ||
+    profile?.foto ||
+    profile?.photo ||
+    "https://i.pravatar.cc/100?img=33";
+
+  const handleLogout = () => {
+    localStorage.removeItem("gs_user");
+    nav("login");
+  };
+
   return (
     <div style={{ minHeight: "100vh", background: C.bg }} className="flex flex-col">
       <header className="flex items-center gap-5 px-10 h-[70px]" style={{ background: "rgba(8,12,20,0.96)", borderBottom: `1px solid ${C.border}`, backdropFilter: "blur(14px)", position: "sticky", top: 0, zIndex: 100 }}>
@@ -1777,11 +2299,11 @@ function ProfileScreen({ nav }: { nav: (s: Screen) => void }) {
           <PanelBox>
             <div className="flex flex-col items-center gap-5 py-4">
               <div className="relative">
-                <img src="https://i.pravatar.cc/100?img=33" alt="madenih19" className="w-24 h-24 rounded-full" style={{ border: `3px solid ${C.cyan}`, boxShadow: glowCyan }} />
+                <img src={avatar} alt={gamertag} className="w-24 h-24 rounded-full" style={{ border: `3px solid ${C.cyan}`, boxShadow: glowCyan }} />
                 <span className="absolute bottom-1 right-1 rounded-full" style={{ width: "14px", height: "14px", background: C.green, border: "2.5px solid #080c14", boxShadow: "0 0 6px rgba(0,255,102,0.7)" }} />
               </div>
               <div className="text-center">
-                <div className="font-orbitron text-xl font-black" style={{ color: C.main }}>madenih19</div>
+                <div className="font-orbitron text-xl font-black" style={{ color: C.main }}>{gamertag}</div>
                 <div className="text-sm mt-1" style={{ color: C.muted }}>Jugador desde Sept 2024</div>
               </div>
               <div className="flex gap-3">
@@ -1789,7 +2311,7 @@ function ProfileScreen({ nav }: { nav: (s: Screen) => void }) {
                   <i className="fa-solid fa-star mr-1.5" />Diamante II
                 </span>
                 <span className="text-sm font-bold px-3 py-1.5 rounded-lg" style={{ background: "rgba(176,38,255,0.15)", color: C.purple, border: "1px solid rgba(176,38,255,0.3)" }}>
-                  <i className="fa-solid fa-display mr-1.5" />PC
+                  <i className="fa-solid fa-display mr-1.5" />{platform}
                 </span>
               </div>
               <div className="w-full flex items-center gap-3 rounded-lg px-4 py-3" style={{ background: "rgba(0,240,255,0.05)", border: "1px solid rgba(0,240,255,0.2)" }}>
@@ -1799,7 +2321,7 @@ function ProfileScreen({ nav }: { nav: (s: Screen) => void }) {
               </div>
               <div className="w-full h-px" style={{ background: "rgba(255,255,255,0.06)" }} />
               <button
-                onClick={() => nav("login")}
+                onClick={handleLogout}
                 className="w-full font-orbitron font-black text-sm rounded-xl py-3.5 cursor-pointer border-none transition-all duration-200"
                 style={{ background: "rgba(255,59,92,0.12)", border: `2px solid ${C.red}`, color: C.red, boxShadow: "0 0 14px rgba(255,59,92,0.2)", letterSpacing: "0.05em" }}
                 onMouseEnter={(e) => { e.currentTarget.style.boxShadow = glowRed; e.currentTarget.style.background = "rgba(255,59,92,0.2)"; }}
@@ -1851,7 +2373,6 @@ function ProfileScreen({ nav }: { nav: (s: Screen) => void }) {
     </div>
   );
 }
-
 // ─── Friends & Player Card System ─────────────────────────────────────────────
 type FriendStatus = "EN LÍNEA" | "EN PARTIDA" | "DESCONECTADO";
 interface Friend { id: number; name: string; avatar: string; plataforma: "PC" | "PS4"; status: FriendStatus; rango: string }
